@@ -119,6 +119,35 @@ Never pass inter-job state via `global._`. Always read/write DailyRunState.
 TTL indexes: DAILY interval = 7 days. WEEKLY interval = 35 days.
 Key: `${symbol}_${exchange}_${interval}`.
 
+### `backtest_runs`
+One document per backtest simulation run per agent. Created by `POST /api/backtest-runs`, completed by `PATCH /api/backtest-runs/:runId/complete`.
+
+Key fields: `runId` (format: `bt_{agentId}_{YYYYMMDD}_{seq}`), `agentId`, `agentVersion`,
+`agentParamsSnapshot` (Mongoose Map — frozen copy of strategy.params at run time),
+`strategyDescriptionSnapshot`, `dateRange.start`, `dateRange.end`,
+`status` (RUNNING | COMPLETED | FAILED),
+`metrics.raw.*` (totalTrades, winRate, profitFactor, maxDrawdown, sharpeRatio, avgHoldDays, avgRR, avgWinPct, avgLossPct, maxConsecutiveLosses),
+`metrics.adjusted.*` (winRate and profitFactor after 40% haircut; other fields copied from raw),
+`metrics.haircutPct` (default: 40),
+`survivorshipNote` (required, minlength 10 — auto-generated if not provided),
+`backtestReliability` (HIGH | MEDIUM | LOW), `startedAt`, `completedAt`, `durationMs`.
+
+Indexes: `{ runId: 1 }` unique, `{ agentId: 1, completedAt: -1 }`, `{ status: 1 }`.
+
+**Critical**: `runId` is DB-backed (query max sequence, increment) — never use in-memory counter.
+**Critical**: Always attach `survivorshipNote` to every response that includes backtest metrics.
+
+### `backtest_candles`
+Long-lived historical OHLCV candle storage — **no TTL index**. Unlike `candle_cache`, these records are retained indefinitely for backtesting reproducibility.
+
+Key fields: `symbol`, `exchange` (default: NSE), `interval` (DAILY | WEEKLY), `date` (midnight UTC),
+`open`, `high`, `low`, `close`, `volume`, `fetchedAt`.
+
+Compound unique index: `{ symbol: 1, exchange: 1, interval: 1, date: -1 }`.
+
+**Critical**: Dates must be normalised to midnight UTC before insert: `new Date(dateString + 'T00:00:00Z')`.
+This ensures the compound unique index enforces calendar-day uniqueness — raw `new Date()` timestamps are millisecond-precise and would not de-duplicate correctly (see LEARNINGS.md).
+
 ---
 
 ## The 20 Agents

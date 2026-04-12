@@ -35,7 +35,15 @@
 - Check next time: 
 -->
 
-*(No entries yet — add after first confirmed schema bug)*
+**[2026-04-04] Mongoose 8 pre-save hook — next() is not callable**
+- What happened: Declaring `pre('save', function(next) { ...; next(); })` with a `next` parameter in a synchronous hook causes TS2349 ("This expression is not callable") in Mongoose 8.
+- Root cause: Mongoose 8 changed the pre-hook overload — synchronous hooks must not declare `next` at all.
+- Check next time: Any sprint adding or modifying Mongoose schema middleware — remove `next` from synchronous pre-hooks and return `void` directly.
+
+**[2026-04-04] Compound unique index with Date field does not enforce calendar-day uniqueness**
+- What happened: A compound unique index on `{ agentId, symbol, status, entryDate }` failed to prevent duplicate orders created seconds apart — both had distinct `entryDate` millisecond timestamps and both passed the index check.
+- Root cause: MongoDB unique indexes compare values exactly; a full `Date` timestamp is millisecond-precision, never equal across two separate `new Date()` calls.
+- Check next time: Any sprint adding a compound unique index intended to enforce per-calendar-day uniqueness — key on a derived `YYYY-MM-DD` string field (e.g. `todayKey`) populated in a pre-save hook, not on the raw timestamp field.
 
 ---
 
@@ -80,7 +88,10 @@
 - Check next time: 
 -->
 
-*(No entries yet)*
+**[2026-04-05] NSE website API requires session cookie and returns HTML when missing**
+- What happened: Direct calls to `www.nseindia.com/api/*` endpoints return an HTML bot-detection page instead of JSON when no valid session cookie is present, or when the cookie has expired (lifetime is unpredictable, often under 30 minutes).
+- Root cause: NSE has no public API — these are internal endpoints that require a browser-like session obtained by first hitting the homepage.
+- Check next time: Any sprint adding new NSE API endpoints — always go through `nseClient.ts` which handles cookie refresh and detects HTML responses. Never call NSE endpoints directly. Build a Groww/UNAVAILABLE fallback for every NSE data point.
 
 ---
 
@@ -110,7 +121,20 @@
 - Check next time: 
 -->
 
-*(No entries yet)*
+**[2026-04-05] Exporting a function-local constant causes TS2451 redeclare error**
+- What happened: Moving a constant from function scope to module scope for export (e.g. `ABBREV_MAP` in `finnhub.ts`) while leaving the original inline declaration caused TS2451 "cannot redeclare block-scoped variable".
+- Root cause: The constant existed in two places — the new module-level `export const` and the original function-local `const` — both in the same file.
+- Check next time: Any sprint that adds `export` to an existing function-local constant — remove the original declaration at function scope, keep only the module-level one.
+
+**[2026-04-04] server/tsconfig.json glob picks up React frontend files**
+- What happened: Adding `../src/lib/**/*.ts` to `server/tsconfig.json` pulled in React frontend files that use `import.meta.env` and lack NodeNext-required `.js` import extensions, causing dozens of compile errors.
+- Root cause: `src/lib/` contains both backend utilities and frontend React hooks/services — a single glob covers both.
+- Check next time: Any sprint adding new backend files under `src/lib/` — list explicit file paths in `tsconfig.json` include rather than a glob.
+
+**[2026-04-04] In-memory sequential counters reset on server restart**
+- What happened: The `generateOrderId` counter resets to 0 on every server restart. If the server restarts mid-day, new IDs collide with IDs generated earlier that day, causing 11000 duplicate-key errors on `orderId` with a misleading "Duplicate open order" 409 response.
+- Root cause: Counter state is in-memory (`const counters = {}`), not persisted to the DB.
+- Check next time: Any sprint adding a sequential ID generator or counter — use a DB-backed atomic counter (`findOneAndUpdate` with `$inc`) or seed the in-memory counter from the DB max value on startup.
 
 ---
 
