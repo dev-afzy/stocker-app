@@ -37,10 +37,21 @@ import { SectorIndexCandle } from '../models/SectorIndexCandle.js'
 // ---------------------------------------------------------------------------
 
 const BACKFILL_ETFS: { symbol: string; sectorName: string }[] = [
-  { symbol: 'BANKBEES',  sectorName: 'NIFTY BANK' },
-  { symbol: 'ITETF',     sectorName: 'NIFTY IT' },
+  { symbol: 'BANKBEES',   sectorName: 'NIFTY BANK' },
+  { symbol: 'ITETF',      sectorName: 'NIFTY IT' },
   { symbol: 'PHARMABEES', sectorName: 'NIFTY PHARMA' },
-  { symbol: 'SETFNIF50', sectorName: 'NIFTY 50' },
+  { symbol: 'SETFNIF50',  sectorName: 'NIFTY 50' },
+  // NOTE: The following sectors in SECTOR_TO_INDEX (runner.ts) have NO ETF backfill:
+  //   METAL      → 'NIFTY METAL'  (no confirmed liquid ETF on Groww as of 2026-04)
+  //   AUTO       → 'NIFTY AUTO'   (no confirmed liquid ETF on Groww as of 2026-04)
+  //   AUTOANCIL  → 'NIFTY AUTO'   (same as AUTO)
+  //   REALTY     → 'NIFTY REALTY' (no confirmed liquid ETF on Groww as of 2026-04)
+  //   OILGAS     → 'NIFTY ENERGY' (no confirmed liquid ETF on Groww as of 2026-04)
+  //   INFRA      → 'NIFTY INFRA'  (no confirmed liquid ETF on Groww as of 2026-04)
+  //   POWER      → 'NIFTY INFRA'  (same as INFRA)
+  // The sector momentum filter will be a no-op for stocks in these sectors.
+  // To add coverage: identify valid NSE ETFs for those indices, verify they are
+  // available via the Groww historical candle API, then add entries here.
 ]
 
 // ---------------------------------------------------------------------------
@@ -175,6 +186,25 @@ async function runBackfill(startStr: string, endStr: string): Promise<void> {
   }
 
   console.log(`[syncSectorIndices] Backfill complete — total upserted/updated: ${totalUpserted}`)
+
+  // Coverage audit — warn about sector indices that have no candles after backfill.
+  // This will flag the missing sectors listed in the BACKFILL_ETFS comment above.
+  const allSectorNames = BACKFILL_ETFS.map(e => e.sectorName)
+  for (const sectorName of allSectorNames) {
+    try {
+      const count = await SectorIndexCandle.countDocuments({ sectorName })
+      if (count === 0) {
+        console.warn(
+          `[syncSectorIndices] WARNING: SectorIndexCandle has 0 candles for '${sectorName}'. ` +
+          'Sector momentum filter will be a no-op for stocks in this sector.'
+        )
+      } else {
+        console.log(`[syncSectorIndices] Coverage OK: '${sectorName}' — ${count} candles stored`)
+      }
+    } catch (auditErr) {
+      console.warn(`[syncSectorIndices] Could not audit coverage for '${sectorName}':`, (auditErr as Error).message)
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------

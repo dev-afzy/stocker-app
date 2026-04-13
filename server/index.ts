@@ -28,7 +28,8 @@ import marketContextRoutes from './routes/marketContext.js'
 import backtestRunRoutes from './routes/backtestRuns.js'
 import { registerMarketContextJob } from './cron/marketContextJob.js'
 import { registerEarningsGuardJob } from './cron/earningsGuardJob.js'
-import { registerEodPriceCheckJob } from './cron/eodPriceCheckJob.js'
+import { registerEodCheckerJob } from './cron/eodPriceCheckJob.js'
+import { registerPreMarketGapJob } from './cron/preMarketGapJob.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PORT = parseInt(process.env.PORT ?? '3001', 10)
@@ -48,7 +49,8 @@ connectDB()
 // Register cron jobs
 registerMarketContextJob()
 registerEarningsGuardJob()
-registerEodPriceCheckJob()
+registerEodCheckerJob()
+registerPreMarketGapJob()
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 

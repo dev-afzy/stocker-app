@@ -62,7 +62,13 @@ export interface IOrder extends Document {
     newsHeadlines?: string[];
     nseAnnouncements?: string[];
   };
-  status: 'OPEN' | 'TARGET1_HIT' | 'TARGET2_HIT' | 'STOPPED_OUT' | 'EXPIRED' | 'MANUAL_EXIT';
+  status: 'PENDING' | 'OPEN' | 'TARGET1_HIT' | 'TARGET2_HIT' | 'STOPPED_OUT' | 'EXPIRED' | 'MANUAL_EXIT';
+  // Fill tracking — populated by POST /api/orders/:orderId/fill (Item 9)
+  actualEntryPrice?: number;
+  actualQuantity?: number;
+  slippageBps?: number;
+  filledAt?: Date;
+  fillNotes?: string;
   patternValid?: boolean;
   patternInvalidatedAt?: Date;
   priceSnapshots?: Array<{ date: Date; price: number; dayChange: number; niftyChange: number }>;
@@ -75,6 +81,10 @@ export interface IOrder extends Document {
   holdingDays?: number;
   maxAdverseExcursion?: number;
   maxFavorableExcursion?: number;
+  // EOD exit evaluator fields (Wave 3)
+  highestHighSinceEntry?: number;  // persisted ATR trail state across days
+  maxRMultiple?: number;           // highest R-multiple ever reached (Rule C)
+  partialExitDone?: boolean;       // true after the first partial exit fires — prevents double partial
   postMortem?: {
     verdict?: string;
     reasons?: string[];
@@ -166,10 +176,18 @@ const orderSchema = new Schema<IOrder>({
   // Live tracking
   status: {
     type: String,
-    enum: ['OPEN', 'TARGET1_HIT', 'TARGET2_HIT', 'STOPPED_OUT', 'EXPIRED', 'MANUAL_EXIT'],
+    enum: ['PENDING', 'OPEN', 'TARGET1_HIT', 'TARGET2_HIT', 'STOPPED_OUT', 'EXPIRED', 'MANUAL_EXIT'],
     default: 'OPEN',
     index: true,
   },
+
+  // Fill tracking — populated by POST /api/orders/:orderId/fill (Item 9)
+  // Not required — backtest orders never use these fields.
+  actualEntryPrice: { type: Number },
+  actualQuantity: { type: Number },
+  slippageBps: { type: Number },
+  filledAt: { type: Date },
+  fillNotes: { type: String },
   patternValid: { type: Boolean, default: true },
   patternInvalidatedAt: { type: Date },
 
@@ -187,6 +205,10 @@ const orderSchema = new Schema<IOrder>({
   holdingDays: { type: Number },
   maxAdverseExcursion: { type: Number },
   maxFavorableExcursion: { type: Number },
+  // EOD exit evaluator fields (Wave 3)
+  highestHighSinceEntry: { type: Number },
+  maxRMultiple: { type: Number, default: 0 },
+  partialExitDone: { type: Boolean, default: false },
 
   // Post-mortem
   postMortem: {

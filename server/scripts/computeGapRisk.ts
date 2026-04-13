@@ -46,6 +46,7 @@ function parseArgs(): { threshold: number; days: number } {
 async function main(): Promise<void> {
   const { threshold, days } = parseArgs();
   await connectDB();
+  try {
 
   const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
@@ -176,8 +177,7 @@ async function main(): Promise<void> {
 
   if (candidates.length === 0) {
     console.log('No symbols exceed the threshold.');
-    await mongoose.disconnect();
-    process.exit(0);
+    return; // finally block will disconnect
   }
 
   // Verify against MongoDB P&L for each candidate
@@ -234,7 +234,9 @@ async function main(): Promise<void> {
     console.log(confirmedBlacklist.map((s) => `  '${s}',`).join('\n'));
   }
 
-  await mongoose.disconnect();
+  } finally {
+    await mongoose.disconnect();
+  }
   process.exit(0);
 }
 

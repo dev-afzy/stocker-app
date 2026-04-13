@@ -15,7 +15,7 @@ import { BacktestRun, IBacktestRun } from '../models/BacktestRun.js';
 import { BacktestCandle, IBacktestCandle } from '../models/BacktestCandle.js';
 import { Order, IOrder } from '../models/Order.js';
 import { Agent, IAgent } from '../models/Agent.js';
-import { NIFTY50_SYMBOLS, NIFTY100_SYMBOLS, NIFTY500_EXTRA_SYMBOLS, NIFTY500_SYMBOLS, NIFTY_MIDCAP_150_SYMBOLS } from '../groww.js';
+import { NIFTY100_SYMBOLS, NIFTY500_SYMBOLS, NIFTY_MIDCAP_150_SYMBOLS } from '../groww.js';
 import { applySlippage } from '../lib/slippage.js';
 import { computeATR } from './signals/types.js';
 import { detectRegime, isAgentActiveUnderRegime, getPositionSizeMultiplier } from './regimeFilter.js';
@@ -31,141 +31,15 @@ import { computeRSRanks } from './rsFilter.js';
 import { EarningsCalendar } from '../models/EarningsCalendar.js';
 import { GapRiskScore } from '../models/GapRiskScore.js';
 import { SectorIndexCandle } from '../models/SectorIndexCandle.js';
+import { SYMBOL_BLACKLIST } from '../lib/symbolBlacklist.js';
+import { SECTOR_MAP, HIGH_GAP_RISK_SECTORS, SECTOR_TO_INDEX, MAX_SECTOR_POSITIONS } from '../lib/sectorMap.js';
+import { getSymbolTier as _getSymbolTier } from '../lib/symbolTier.js';
+import { CAPITAL_BASE, MAX_PORTFOLIO_HEAT, MAX_RISK_PER_TRADE } from '../lib/constants.js';
 
 // ---------------------------------------------------------------------------
-// Sector map for Correlation Guard — Nifty 100 symbols grouped by sector.
-// Prevents entering more than MAX_SECTOR_POSITIONS concurrent positions in the
-// same sector to avoid correlated drawdowns.
+// SECTOR_MAP, MAX_SECTOR_POSITIONS, HIGH_GAP_RISK_SECTORS, SECTOR_TO_INDEX are
+// now imported from server/lib/sectorMap.ts (shared with live dailyRunner).
 // ---------------------------------------------------------------------------
-
-const SECTOR_MAP: Record<string, string> = {
-  // IT
-  TCS: 'IT', INFY: 'IT', WIPRO: 'IT', HCLTECH: 'IT', TECHM: 'IT', LTIM: 'IT', PERSISTENT: 'IT', MPHASIS: 'IT', COFORGE: 'IT', OFSS: 'IT',
-  BSOFT: 'IT', CYIENT: 'IT', HAPPSTMNDS: 'IT', HEXAWARE: 'IT', KPITTECH: 'IT', LATENTVIEW: 'IT',
-  MASTEK: 'IT', MINDTREE: 'IT', NIITTECH: 'IT', TANLA: 'IT', TATAELXSI: 'IT', TATATECH: 'IT', LTTS: 'IT',
-  // BANKS (Private)
-  HDFCBANK: 'PVTBANK', ICICIBANK: 'PVTBANK', KOTAKBANK: 'PVTBANK', AXISBANK: 'PVTBANK', INDUSINDBK: 'PVTBANK',
-  BANDHANBNK: 'PVTBANK', FEDERALBNK: 'PVTBANK', IDFCFIRSTB: 'PVTBANK', AUBANK: 'PVTBANK',
-  AAVAS: 'PVTBANK', CANFINHOME: 'PVTBANK', CSBBANK: 'PVTBANK', EQUITASBNK: 'PVTBANK',
-  RBLBANK: 'PVTBANK', SURYODAY: 'PVTBANK', UJJIVANSFB: 'PVTBANK',
-  // BANKS (PSU)
-  SBIN: 'PSUBANK', PNB: 'PSUBANK', BANKBARODA: 'PSUBANK', CANBK: 'PSUBANK', UNIONBANK: 'PSUBANK',
-  INDIANB: 'PSUBANK', CENTRALBK: 'PSUBANK',
-  // NBFC / Financial
-  BAJFINANCE: 'NBFC', BAJAJFINSV: 'NBFC', CHOLAFIN: 'NBFC', MUTHOOTFIN: 'NBFC', SHRIRAMFIN: 'NBFC',
-  LICHSGFIN: 'NBFC', POONAWALLA: 'NBFC', SRTRANSFIN: 'NBFC', IIFL: 'NBFC', JMFINANCIAL: 'NBFC',
-  BAJAJHFL: 'NBFC', APTUS: 'NBFC',
-  // BROKING / CAPITAL MARKETS
-  ISEC: 'BROKING', ANGELONE: 'BROKING', KFINTECH: 'BROKING', MOTILALOFS: 'BROKING',
-  UTIAMC: 'BROKING', HDFCAMC: 'BROKING', CAMS: 'BROKING', BSE: 'BROKING', CDSL: 'BROKING',
-  // FMCG
-  HINDUNILVR: 'FMCG', ITC: 'FMCG', NESTLEIND: 'FMCG', BRITANNIA: 'FMCG', DABUR: 'FMCG',
-  MARICO: 'FMCG', COLPAL: 'FMCG', TATACONSUM: 'FMCG', GODREJCP: 'FMCG',
-  BATAINDIA: 'FMCG', EMAMILTD: 'FMCG', GILLETTE: 'FMCG', GODREJIND: 'FMCG',
-  RELAXO: 'FMCG', RADICO: 'FMCG', UNITDSPR: 'FMCG', VSTIND: 'FMCG', WHIRLPOOL: 'FMCG', ZEEL: 'FMCG',
-  // AUTO
-  'MARUTI': 'AUTO', 'TATAMOTORS': 'AUTO', 'M&M': 'AUTO', 'BAJAJ-AUTO': 'AUTO',
-  'EICHERMOT': 'AUTO', 'HEROMOTOCO': 'AUTO', 'ASHOKLEY': 'AUTO', 'MOTHERSON': 'AUTO',
-  // AUTO ANCILLARIES
-  AMARAJABAT: 'AUTOANCIL', APOLLOTYRE: 'AUTOANCIL', BALKRISIND: 'AUTOANCIL', CEATLTD: 'AUTOANCIL',
-  EXIDEIND: 'AUTOANCIL', JKTYRE: 'AUTOANCIL', MRF: 'AUTOANCIL', SCHAEFFLER: 'AUTOANCIL',
-  SKFINDIA: 'AUTOANCIL', SUNDRMFAST: 'AUTOANCIL', TIMKEN: 'AUTOANCIL', GRINDWELL: 'AUTOANCIL',
-  // PHARMA
-  SUNPHARMA: 'PHARMA', DRREDDY: 'PHARMA', CIPLA: 'PHARMA', DIVISLAB: 'PHARMA', LUPIN: 'PHARMA',
-  AUROPHARMA: 'PHARMA', TORNTPHARM: 'PHARMA', ALKEM: 'PHARMA', IPCALAB: 'PHARMA',
-  AJANTPHARM: 'PHARMA', LAURUSLABS: 'PHARMA', LALPATHLAB: 'PHARMA', METROPOLIS: 'PHARMA',
-  NATCOPHARM: 'PHARMA', THYROCARE: 'PHARMA', WOCKPHARMA: 'PHARMA', ZYDUSLIFE: 'PHARMA',
-  ZYDUSWELL: 'PHARMA', SOLARA: 'PHARMA', SUVEN: 'PHARMA', SYNGENE: 'PHARMA', SEQUENT: 'PHARMA',
-  POLYMED: 'PHARMA', PFIZER: 'PHARMA', GLAXO: 'PHARMA', HCG: 'PHARMA', GLENMARK: 'PHARMA',
-  GRANULES: 'PHARMA', FORTIS: 'PHARMA',
-  // METALS / MINING
-  TATASTEEL: 'METAL', HINDALCO: 'METAL', JSWSTEEL: 'METAL', VEDL: 'METAL', COALINDIA: 'METAL',
-  NMDC: 'METAL', SAIL: 'METAL', NATIONALUM: 'METAL',
-  GRAPHITE: 'METAL', HINDCOPPER: 'METAL', MOIL: 'METAL', NSLNISP: 'METAL', SHYAMMETL: 'METAL',
-  TATAMETALI: 'METAL', WELCORP: 'METAL', JSL: 'METAL',
-  // OIL & GAS
-  RELIANCE: 'OILGAS', ONGC: 'OILGAS', IOC: 'OILGAS', BPCL: 'OILGAS', GAIL: 'OILGAS',
-  PETRONET: 'OILGAS', MGL: 'OILGAS', IGL: 'OILGAS',
-  HINDPETRO: 'OILGAS', OIL: 'OILGAS', SUPPETRO: 'OILGAS', GUJPETRO: 'OILGAS', COALMINES: 'OILGAS',
-  // INFRA / CAPITAL GOODS / DEFENCE
-  LT: 'INFRA', BHEL: 'INFRA', SIEMENS: 'INFRA', ABB: 'INFRA', HAL: 'INFRA', BEL: 'INFRA',
-  IRFC: 'INFRA', RVNL: 'INFRA', TIINDIA: 'INFRA',
-  AIAENG: 'INFRA', CUMMINSIND: 'INFRA', ELGIEQUIP: 'INFRA', ENGINERSIN: 'INFRA', KALPATPOWR: 'INFRA',
-  POWERMECH: 'INFRA', THERMAX: 'INFRA', TITAGARH: 'INFRA', MIDHANI: 'INFRA', COCHINSHIP: 'INFRA',
-  GPPL: 'INFRA', NBCC: 'INFRA', NCC: 'INFRA', RITES: 'INFRA', RAILTEL: 'INFRA', TRITURBINE: 'INFRA',
-  // POWER
-  POWERGRID: 'POWER', NTPC: 'POWER', ADANIGREEN: 'POWER', TATAPOWER: 'POWER', TORNTPOWER: 'POWER',
-  CESC: 'POWER', IREDA: 'POWER', SJVN: 'POWER', RPOWER: 'POWER', OLECTRA: 'POWER',
-  // REALTY
-  DLF: 'REALTY', GODREJPROP: 'REALTY', PRESTIGE: 'REALTY', OBEROIRLTY: 'REALTY', PHOENIXLTD: 'REALTY',
-  SOBHA: 'REALTY', HUDCO: 'REALTY', LODHA: 'REALTY',
-  // TELECOM / MEDIA
-  BHARTIARTL: 'TELECOM', INDIAMART: 'TELECOM', HFCL: 'TELECOM', STLTECH: 'TELECOM', TAKE: 'TELECOM',
-  // INSURANCE
-  SBILIFE: 'INSURANCE', HDFCLIFE: 'INSURANCE', ICICIGI: 'INSURANCE', ICICIPRULI: 'INSURANCE',
-  LICI: 'INSURANCE', STARHEALTH: 'INSURANCE', GICRE: 'INSURANCE', NIACL: 'INSURANCE', MFSL: 'INSURANCE',
-  // CEMENT
-  ULTRACEMCO: 'CEMENT', SHREECEM: 'CEMENT', AMBUJACEM: 'CEMENT', ACC: 'CEMENT', RAMCOCEM: 'CEMENT',
-  DALBHARAT: 'CEMENT', JKCEMENT: 'CEMENT', JKLAKSHMI: 'CEMENT',
-  // CONSUMER / RETAIL
-  TITAN: 'CONSUMER', TRENT: 'CONSUMER', DMART: 'CONSUMER', NYKAA: 'CONSUMER', ZOMATO: 'CONSUMER',
-  APLAPOLLO: 'CONSUMER', ASTRAL: 'CONSUMER', DIXON: 'CONSUMER', KAJARIACER: 'CONSUMER',
-  PAGEIND: 'CONSUMER', PVRINOX: 'CONSUMER', SAFARI: 'CONSUMER', SAPPHIRE: 'CONSUMER', TCNSBRANDS: 'CONSUMER',
-  CROMPTON: 'CONSUMER', VOLTAS: 'CONSUMER', ORIENTELEC: 'CONSUMER', LUXIND: 'CONSUMER',
-  // EXCHANGE / MISC FINANCIAL
-  MCX: 'EXCHANGE', IEX: 'EXCHANGE',
-  // CHEMICALS / SPECIALTY
-  AARTIIND: 'CHEMICAL', ALKYLAMINE: 'CHEMICAL', ATUL: 'CHEMICAL', DEEPAKNTR: 'CHEMICAL',
-  FINEORG: 'CHEMICAL', FLUOROCHEM: 'CHEMICAL', GALAXYSURF: 'CHEMICAL', GNFC: 'CHEMICAL',
-  GSFC: 'CHEMICAL', HIKAL: 'CHEMICAL', NAVINFLUOR: 'CHEMICAL', NOCIL: 'CHEMICAL',
-  SUMICHEM: 'CHEMICAL', VINATIORGA: 'CHEMICAL', DCMSHRIRAM: 'CHEMICAL',
-  // TEXTILES / APPAREL
-  ABFRL: 'TEXTILE', ARVINDFASN: 'TEXTILE', GARFIBRES: 'TEXTILE', RAJESHEXPO: 'TEXTILE',
-  TRIDENT: 'TEXTILE', WELSPUNLIV: 'TEXTILE', VIPIND: 'TEXTILE',
-  // AGRO / FERTILISERS
-  BAYERCROP: 'AGRO', DHANUKA: 'AGRO', EIDPARRY: 'AGRO', RALLIS: 'AGRO', RENUKA: 'AGRO',
-  KRBL: 'AGRO', GODREJAGRO: 'AGRO', BALRAMCHIN: 'AGRO',
-  // LOGISTICS / TRANSPORT
-  CONCOR: 'LOGISTICS', TEAMLEASE: 'LOGISTICS', QUESS: 'LOGISTICS',
-  // PAPER / MISC MATERIALS
-  JKPAPER: 'OTHER', FINPIPE: 'OTHER', PDSL: 'OTHER',
-  // DIVERSIFIED
-  TATAINVEST: 'OTHER', CASTROLIND: 'OTHER', ESCORTS: 'OTHER', MAHSCOOTER: 'AUTO',
-  DELTACORP: 'OTHER', JUBLFOOD: 'CONSUMER', JUBLINGREA: 'CONSUMER', KALYANKJIL: 'CONSUMER',
-  KAYNES: 'INFRA', KIMS: 'PHARMA', LINDEINDIA: 'CHEMICAL',
-  ASAHIINDIA: 'AUTOANCIL', HONAUT: 'INFRA', INDHOTEL: 'CONSUMER',
-  IRCTC: 'LOGISTICS', JINDALSTEL: 'METAL', TVSMOTOR: 'AUTO',
-  GUJGASLTD: 'OILGAS', NAUKRI: 'IT', PIIND: 'CHEMICAL', PIDILITIND: 'CHEMICAL',
-  POLYCAB: 'INFRA', SONACOMS: 'AUTOANCIL', UPL: 'CHEMICAL',
-};
-
-const MAX_SECTOR_POSITIONS = 2;
-
-// ---------------------------------------------------------------------------
-// Lever 2: High-gap-risk sectors — always get 0.5× position sizing (AC11)
-// These sectors have structurally high gap-down risk due to news/regulatory events.
-// ---------------------------------------------------------------------------
-const HIGH_GAP_RISK_SECTORS = new Set(['PVTBANK', 'PSUBANK', 'NBFC', 'REALTY', 'PHARMA']);
-
-// ---------------------------------------------------------------------------
-// Lever 3: Sector index momentum mapping (AC17)
-// Maps SECTOR_MAP sector keys to NSE sector index names stored in SectorIndexCandle.
-// Sectors not in this map are exempt from the sector momentum filter (no index to check).
-// ---------------------------------------------------------------------------
-const SECTOR_TO_INDEX: Record<string, string> = {
-  PVTBANK:  'NIFTY BANK',
-  PSUBANK:  'NIFTY BANK',
-  NBFC:     'NIFTY BANK',
-  IT:       'NIFTY IT',
-  PHARMA:   'NIFTY PHARMA',
-  METAL:    'NIFTY METAL',
-  AUTO:     'NIFTY AUTO',
-  AUTOANCIL:'NIFTY AUTO',
-  REALTY:   'NIFTY REALTY',
-  OILGAS:   'NIFTY ENERGY',
-  INFRA:    'NIFTY INFRA',
-  POWER:    'NIFTY INFRA',
-};
 
 // ---------------------------------------------------------------------------
 // Types
@@ -207,51 +81,11 @@ interface OpenPosition {
 // Helpers
 // ---------------------------------------------------------------------------
 
-const CAPITAL_BASE = 1_000_000; // ₹10,00,000
-
-// ---------------------------------------------------------------------------
-// Global symbol blacklist — derived from backtest analysis (2023-2026).
-// These stocks consistently lose across all agents due to structural reasons:
-// real estate (event-driven), private banks (gap-down prone), FMCG (range-bound),
-// PSU utilities (policy-driven), logistics (slow trends).
-// ---------------------------------------------------------------------------
-const SYMBOL_BLACKLIST = new Set([
-  'INDUSINDBK', // 85 trades, 29% win, -₹1.57L — private bank, governance/gap risk
-  'VBL',        // 61 trades, 21% win, -₹1.30L — FMCG, slow-moving, false breakouts
-  'DLF',        // 72 trades, 13% win, -₹1.10L — real estate, event-driven volatility
-  'NHPC',       // 42 trades, 12% win, -₹0.77L — PSU utility, policy-driven, no clean patterns
-  'DMART',      // 83 trades, 20% win, -₹0.87L — retail, illiquid breakouts
-  'BRITANNIA',  // 77 trades, 42% win, -₹0.98L — FMCG, flat trends, no momentum
-  'DIVISLAB',   // 71 trades, 23% win, -₹0.70L — pharma, choppy after news
-  'HDFCLIFE',   // 66 trades, 20% win, -₹0.71L — insurance, range-bound
-  'GODREJPROP', // 64 trades, 33% win, -₹0.70L — real estate, same issue as DLF
-  'CONCOR',     // 29 trades, 28% win, -₹0.69L — logistics, slow trend + big stops
-  // Financial sector — gap-down prone on RBI/regulatory/governance news (confirmed by backtest data)
-  'AXISBANK',   // 64 trades, 33% win, -₹66.1 pnl — private bank, regulatory gap risk
-  'KOTAKBANK',  // 64 trades, 44% win, -₹6.5 pnl  — private bank, governance/gap risk
-  'SBIN',       // 15 trades,  7% win, -₹32.8 pnl  — PSU bank, policy-driven gaps
-  'ICICIBANK',  // 56 trades, 59% win, -₹9.8 pnl   — private bank, wins but negative P&L overall
-  // Wave 2 blacklist — confirmed by 2026-04-11 full report analysis
-  'RECLTD',     // 61 trades, 25% win, -₹0.90L — PSU NBFC, policy-driven, range-bound
-  'AMBUJACEM',  // 70 trades, 26% win, -₹0.87L — cement, commodity noise, no momentum
-  'CANBK',      // 61 trades, 33% win, -₹0.80L + 23 gap events avg -8.35% — PSU bank, gap-down prone
-  'TORNTPHARM', // 84 trades, 35% win, -₹0.72L — pharma, news-driven, choppy
-  'ESCORTS',    // 10 gap events, avg -11.70% per gap — highest gap severity in system
-  'WIPRO',      // 15 gap events, avg -9.88% per gap — IT services, earnings gap risk
-]);
-
-function isNifty50(symbol: string): boolean {
-  return NIFTY50_SYMBOLS.includes(symbol);
-}
-
-function getSymbolTier(symbol: string): 'NIFTY50' | 'NIFTY100' | 'NIFTY500' {
-  if (isNifty50(symbol)) return 'NIFTY50';
-  if (NIFTY500_EXTRA_SYMBOLS.includes(symbol)) return 'NIFTY500';
-  // Midcap 150 symbols that are not in Nifty 100 or Nifty 500 Extra use NIFTY500 tier
-  // (12 bps slippage — midcap spreads are similar to Nifty 500 extra symbols)
-  if (NIFTY_MIDCAP_150_SYMBOLS.includes(symbol)) return 'NIFTY500';
-  return 'NIFTY100';
-}
+// CAPITAL_BASE, MAX_PORTFOLIO_HEAT, MAX_RISK_PER_TRADE imported from server/lib/constants.ts
+// SYMBOL_BLACKLIST imported from server/lib/symbolBlacklist.ts
+// getSymbolTier imported from server/lib/symbolTier.ts (aliased as _getSymbolTier)
+// Use the shared function under the original local name for backward compatibility.
+const getSymbolTier = _getSymbolTier;
 
 /**
  * Returns candles for a symbol up to and including the given date (no lookahead).
@@ -670,9 +504,7 @@ export async function runBacktest(
   let portfolioValue = CAPITAL_BASE;
   const orderCounters = new Map<string, number>();
 
-  // Portfolio heat cap — prevents catastrophic drawdowns
-  const MAX_PORTFOLIO_HEAT = 0.06; // max 6% of capital at risk simultaneously
-  const MAX_RISK_PER_TRADE = 0.01; // max 1% of capital risk per single trade
+  // Portfolio heat cap — MAX_PORTFOLIO_HEAT and MAX_RISK_PER_TRADE imported from server/lib/constants.ts
   let currentHeat = 0;
 
   for (const date of tradingDates) {

@@ -181,6 +181,71 @@ router.post('/', async (req: Request, res: Response) => {
   }
 });
 
+// POST fill — accept actual fill price and transition PENDING → OPEN (Item 9)
+router.post('/:orderId/fill', async (req: Request, res: Response) => {
+  try {
+    const { actualEntryPrice, actualQuantity, notes } = req.body as {
+      actualEntryPrice?: unknown;
+      actualQuantity?: unknown;
+      notes?: unknown;
+    };
+
+    // Validate actualEntryPrice
+    const parsedFillPrice = Number(actualEntryPrice);
+    if (!actualEntryPrice || !isFinite(parsedFillPrice) || parsedFillPrice <= 0) {
+      res.status(400).json({ error: 'actualEntryPrice must be a positive number' });
+      return;
+    }
+
+    // Find live PENDING order by orderId
+    const order = await Order.findOne({
+      orderId: req.params.orderId,
+      isHistorical: false,
+    });
+
+    if (!order) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+
+    if (order.status !== 'PENDING') {
+      res.status(400).json({
+        error: `Order status is ${order.status}, expected PENDING`,
+      });
+      return;
+    }
+
+    if (!order.effectiveEntryPrice || order.effectiveEntryPrice <= 0) {
+      res.status(400).json({
+        error: 'Order is missing effectiveEntryPrice — cannot compute slippage',
+      });
+      return;
+    }
+
+    // Compute slippage in basis points vs the model effective entry price
+    const slippageBps = Math.round(
+      Math.abs((parsedFillPrice - order.effectiveEntryPrice) / order.effectiveEntryPrice * 10000)
+    );
+
+    order.actualEntryPrice = parsedFillPrice;
+    if (actualQuantity !== undefined && actualQuantity !== null) {
+      const parsedQty = Number(actualQuantity);
+      if (isFinite(parsedQty) && parsedQty > 0) {
+        order.actualQuantity = parsedQty;
+      }
+    }
+    order.slippageBps = slippageBps;
+    order.filledAt = new Date();
+    order.fillNotes = typeof notes === 'string' ? notes : undefined;
+    order.status = 'OPEN';
+
+    await order.save();
+    res.json(order);
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
 // PATCH update order status (manual exit, etc.)
 router.patch('/:orderId', async (req: Request, res: Response) => {
   try {

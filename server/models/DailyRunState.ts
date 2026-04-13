@@ -24,6 +24,10 @@ export interface IDailyRunState extends Document {
   marketCircuitBreaker?: boolean;
   circuitBreakerReason?: string;
   niftyPrevClose?: number;
+  // Live candle fetch pipeline (Item 3)
+  liveCandleFetchDone?: boolean;
+  liveCandleFetchSummary?: { total: number; fetched: number; failed: number };
+  dataQuality?: 'OK' | 'DEGRADED';
   createdAt: Date;
   updatedAt: Date;
 }
@@ -45,6 +49,15 @@ const dailyRunStateSchema = new Schema<IDailyRunState>({
   marketCircuitBreaker: { type: Boolean, default: false },
   circuitBreakerReason: { type: String, default: '' },
   niftyPrevClose: { type: Number },
+  // Live candle fetch pipeline (Item 3)
+  liveCandleFetchDone: { type: Boolean, default: false },
+  liveCandleFetchSummary: {
+    total: { type: Number },
+    fetched: { type: Number },
+    failed: { type: Number },
+    _id: false,
+  },
+  dataQuality: { type: String, enum: ['OK', 'DEGRADED'], default: 'OK' },
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now },
 });

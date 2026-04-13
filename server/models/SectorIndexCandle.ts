@@ -34,8 +34,9 @@ const sectorIndexCandleSchema = new Schema<ISectorIndexCandle>({
   fetchedAt:  { type: Date,   default: Date.now },
 })
 
-// Compound unique index — only works correctly with midnight-UTC normalised dates
-sectorIndexCandleSchema.index({ sectorName: 1, date: 1 }, { unique: true })
+// Compound unique index — only works correctly with midnight-UTC normalised dates.
+// date: -1 (descending) matches sprint contract spec and optimises findOne(..., sort:{date:-1}).
+sectorIndexCandleSchema.index({ sectorName: 1, date: -1 }, { unique: true })
 
 export const SectorIndexCandle = mongoose.model<ISectorIndexCandle>(
   'SectorIndexCandle',
